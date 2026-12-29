@@ -1,0 +1,78 @@
+<!doctype html><html lang="nl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Mijn koersweek</title>
+<style>
+:root{color-scheme:light;--bg:#eef1f4;--card:#fff;--ink:#16202b;--mut:#5b6775;--line:#cdd4dc;--blue:#1f4fd8;--hard:#d92d4a;--easy:#7ea6e0}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#131920;--card:#1d2631;--ink:#edf1f5;--mut:#9daab8;--line:#34414f;--blue:#7c9cff;--hard:#ff6b81;--easy:#4d6f9f}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:16px}
+h1,h2{font-family:"Arial Narrow","Roboto Condensed",sans-serif;line-height:1.1}h1{font-size:2.4rem;margin:.3em 0}
+section{background:var(--card);padding:16px;margin:12px 0;border-radius:6px}
+input,button{font:inherit;padding:8px;border:1px solid var(--line);border-radius:4px;background:var(--card);color:var(--ink)}
+button{border-color:var(--blue);color:var(--blue);cursor:pointer}
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}.days input{width:100%;box-sizing:border-box}
+.profile{display:flex;align-items:flex-end;gap:4px;height:130px;border-bottom:3px solid var(--ink)}
+.profile i{flex:1;background:var(--easy)}.profile i.h{background:var(--hard)}
+li{margin:8px 0}small{color:var(--mut)}table{width:100%;border-collapse:collapse}td{border-top:1px solid var(--line);padding:6px 4px}
+</style></head><body><main>
+<h1>Mijn koersweek</h1>
+<section id="lock"><label>Wachtwoord van je site <input id="pw" type="password"></label> <button id="open">Openen</button><p id="msg"></p></section>
+<div id="app" hidden>
+<section><h2>Beschikbaarheid en doel</h2><p>Uren per dag (maandag tot zondag)</p><div class="days" id="days"></div>
+<p><label>Koersdatum <input type="date" id="race"></label></p>
+<p><label>Doel <input id="goal" placeholder="bv. finale rijden"></label></p>
+<p><label><input type="checkbox" id="sick"> Ik ben ziek, heb pijn of ben uitgeput</label></p></section>
+<section><h2>Deze week</h2><p id="phase"></p><div class="profile" id="bars"></div><ol id="week"></ol></section>
+<section><h2>Analyse</h2><div id="stats"></div><table id="rides"></table></section>
+</div></main>
+<script>
+const $=id=>document.getElementById(id),names=["Maandag","Dinsdag","Woensdag","Donderdag","Vrijdag","Zaterdag","Zondag"];
+let rides=[],cfg={h:[0,1.5,1.5,1.5,0,3,3],race:"2027-03-20",goal:"",sick:false};
+try{Object.assign(cfg,JSON.parse(localStorage.getItem("cfg")))}catch(e){}
+const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+$("open").onclick=async()=>{try{
+ const r=await fetch("data.json",{cache:"no-store"});if(!r.ok)throw Error("geen");const f=await r.json();
+ const k=await crypto.subtle.importKey("raw",new TextEncoder().encode($("pw").value),"PBKDF2",false,["deriveKey"]);
+ const key=await crypto.subtle.deriveKey({name:"PBKDF2",salt:bytes(f.salt),iterations:600000,hash:"SHA-256"},k,{name:"AES-GCM",length:256},false,["decrypt"]);
+ const d=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes(f.iv)},key,bytes(f.data))));
+ rides=d.rides;$("lock").hidden=true;$("app").hidden=false;init(d.updated)
+}catch(e){$("msg").textContent=e.message=="geen"?"Nog geen gegevens. Start eerst de sync op GitHub.":"Openen lukt niet. Controleer je wachtwoord."}};
+function init(updated){
+ $("days").innerHTML=names.map((n,i)=>`<label>${n.slice(0,2)}<input type="number" min="0" max="6" step="0.5" id="d${i}" value="${cfg.h[i]}"></label>`).join("");
+ $("race").value=cfg.race;$("goal").value=cfg.goal;$("sick").checked=cfg.sick;
+ $("app").oninput=()=>{cfg={h:names.map((_,i)=>+$("d"+i).value),race:$("race").value,goal:$("goal").value,sick:$("sick").checked};
+  try{localStorage.setItem("cfg",JSON.stringify(cfg))}catch(e){}render(updated)};
+ render(updated)}
+const ago=d=>Math.floor((Date.now()-new Date(d))/864e5);
+function avg(tau){let v=0;for(let i=120;i>=0;i--){const l=rides.filter(r=>ago(r.date)==i).reduce((s,r)=>s+r.load,0);v+=(l-v)/tau}return v}
+function render(updated){
+ const fit=avg(42),tired=avg(7),recent=rides.filter(r=>ago(r.date)<28),hours=recent.reduce((s,r)=>s+r.min,0)/240;
+ const weeks=Math.ceil((new Date(cfg.race)-Date.now())/6048e5);
+ let phase="Basis",work="3 × 12 min stevig duurtempo (zone 3)";
+ if(weeks<=8){phase="Opbouw";work="3 × 12 min rond je drempel (zone 4), 5 min rustig ertussen"}
+ if(weeks<=4){phase="Koersspecifiek";work="2 reeksen van 8 × 40 s hard / 20 s rustig (zone 5)"}
+ let factor=1.1;
+ if(weeks>2&&weeks%4==3){phase+=", herstelweek";factor=.65}
+ if(weeks<=1&&weeks>=0){phase="Koersweek: fris worden";factor=.6;work="3 × 3 min op koerstempo, verder rustig"}
+ if(weeks<0){phase="Koers voorbij: kies een nieuwe datum";factor=.8}
+ const free=cfg.h.reduce((a,b)=>a+b,0),target=Math.min(free,Math.max(hours,5)*factor),scale=free?target/free:0;
+ const long=cfg.h.indexOf(Math.max(...cfg.h)),heavy=tired>fit*1.3&&rides.length>10;
+ let hard=[];
+ if(!heavy&&!cfg.sick)for(let i=0;i<7&&hard.length<(factor<1?1:2);i++)
+  if(i!=long&&cfg.h[i]>=1&&Math.abs(i-long)>1&&hard.every(j=>Math.abs(i-j)>1))hard.push(i);
+ let rest=cfg.h.indexOf(0);if(rest<0)rest=(long+1)%7;
+ const plan=names.map((n,i)=>{
+  let m=Math.round(cfg.h[i]*scale*4)*15,isHard=hard.includes(i),t=`Rustige duurrit (zone 2)`;
+  if(i==long)t="Lange duurrit (zone 2), oefen eten en drinken onderweg";
+  if(isHard)t=`15 min inrijden, ${work}, uitrijden`;
+  if(i==rest||!m||cfg.sick){m=0;t=cfg.sick?"Rust. Praat met je trainer of huisarts voor je herbegint":"Rustdag";isHard=false}
+  return{n,m,t,isHard}});
+ $("phase").textContent=`${phase}. Nog ${Math.max(weeks,0)} weken tot je koers${cfg.goal?" (doel: "+cfg.goal+")":""}.`+(heavy?" Je bent vermoeid: deze week geen intervallen.":"");
+ const max=Math.max(...plan.map(p=>p.m),1);
+ $("bars").innerHTML=plan.map(p=>`<i class="${p.isHard?"h":""}" style="height:${p.m/max*100}%" title="${p.n}"></i>`).join("");
+ $("week").innerHTML=plan.map(p=>`<li><b>${p.n}</b> ${p.m?"("+p.m+" min)":""}<br>${p.t}</li>`).join("");
+ const z=[0,1,2,3,4].map(i=>recent.reduce((s,r)=>s+r.z[i],0)),total=z.reduce((a,b)=>a+b,0)||1;
+ $("stats").innerHTML=`<p>Laatste 4 weken: gemiddeld <b>${hours.toFixed(1)} uur</b> per week.<br>Conditie ${fit.toFixed(0)}, vermoeidheid ${tired.toFixed(0)} <small>(schatting uit je trainingsbelasting)</small>.<br>Hartslagzones 1 tot 5: ${z.map(x=>Math.round(x/total*100)+"%").join(", ")}.<br><small>Bijgewerkt ${updated}</small></p>`;
+ const tb=$("rides");tb.innerHTML="";
+ [...rides].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,10).forEach(r=>{const row=tb.insertRow();
+  [r.date,r.name,r.min+" min",r.km+" km",r.w?Math.round(r.w)+" W":r.hr?Math.round(r.hr)+" bpm":""].forEach(v=>row.insertCell().textContent=v)})}
+</script></body></html>
